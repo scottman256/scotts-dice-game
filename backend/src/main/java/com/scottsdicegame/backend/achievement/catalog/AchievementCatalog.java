@@ -8,7 +8,7 @@ import com.scottsdicegame.backend.score.entity.GameScore;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.Month;
-import java.time.ZoneOffset;
+import java.time.ZoneId;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -102,7 +102,7 @@ public final class AchievementCatalog {
             definition(35, "new-years-day", "New Year, New Roll",
                     "Completed a game on New Year's Day.",
                     "Complete a game on New Year's Day.",
-                    (progress, game, unlocked) -> completedOn(game, Month.JANUARY, 1)),
+                    (progress, game, unlocked) -> completedOn(game, progress.timeZone(), Month.JANUARY, 1)),
             definition(36, "grand-master", "Grand Master",
                     "Unlocked all 35 other achievements.",
                     "Unlocked all 35 other achievements.",
@@ -212,11 +212,11 @@ public final class AchievementCatalog {
         return game.getCategoryScores().getOrDefault(category, 0) > 0;
     }
 
-    private static boolean completedOn(GameScore game, Month month, int dayOfMonth) {
+    private static boolean completedOn(GameScore game, ZoneId timeZone, Month month, int dayOfMonth) {
         Instant completedAt = game.getCompletedAt();
         if (completedAt == null) return false;
 
-        LocalDate completedDate = LocalDate.ofInstant(completedAt, ZoneOffset.UTC);
+        LocalDate completedDate = LocalDate.ofInstant(completedAt, timeZone);
         return completedDate.getMonth() == month && completedDate.getDayOfMonth() == dayOfMonth;
     }
 

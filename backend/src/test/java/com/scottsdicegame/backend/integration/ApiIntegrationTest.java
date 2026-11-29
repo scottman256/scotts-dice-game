@@ -666,7 +666,7 @@ class ApiIntegrationTest {
         var transaction = new TransactionTemplate(transactionManager);
 
         assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {
-            var result = scoreService.submit(UUID.fromString(userId), request);
+            var result = scoreService.submit(UUID.fromString(userId), request, null);
             assertThat(result.unlockedAchievements()).isNotEmpty();
             throw new IllegalStateException("Rollback the completed game");
         })).isInstanceOf(IllegalStateException.class).hasMessage("Rollback the completed game");
@@ -721,6 +721,7 @@ class ApiIntegrationTest {
                 VALUES (?, 'fiveKind', 75)
                 """, orphanId);
         assertThat(get("/api/stats/me", token).body()).isEqualTo(statsBefore);
+        assertThat(get("/api/achievements/me", token).body()).isEqualTo(achievementsBefore);
     }
 
     @Test
@@ -915,5 +916,126 @@ class ApiIntegrationTest {
         Matcher matcher = pattern.matcher(body);
         assertThat(matcher.find()).as("%s in response: %s", field, body).isTrue();
         return matcher.group(1);
+    }
+
+    @Test
+    void calendarStatsAndAchievementsUseLocalMidnightAndRememberThePlayersZone() throws Exception {
+        String token = registerSummaryPlayer();
+        UUID userId = UUID.fromString(extractJsonString(get("/api/auth/me", token).body(), "id"));
+        assertThat(jdbcTemplate.queryForObject("SELECT time_zone FROM user_accounts WHERE id = ?", String.class, userId))
+                .isEqualTo("UTC");
+        UUID first = UUID.fromString(extractJsonString(
+                submitSummaryScore(token, UUID.randomUUID(), 275, "classic", SCORECARD_275).body(), "id"));
+        UUID second = UUID.fromString(extractJsonString(
+                submitSummaryScore(token, UUID.randomUUID(), 275, "classic", SCORECARD_275).body(), "id"));
+        jdbcTemplate.update("UPDATE game_scores SET completed_at = ? WHERE id = ?", "2026-01-01T00:30:00Z", first);
+        jdbcTemplate.update("UPDATE game_scores SET completed_at = ? WHERE id = ?", "2026-01-01T05:30:00Z", second);
+        jdbcTemplate.update("DELETE FROM user_achievements WHERE user_id = ?", userId);
+
+        var localStats = objectMapper.readTree(getWithTimeZone("/api/stats/me", token, "America/New_York").body());
+        assertThat(localStats.get("activeDays").asInt()).isEqualTo(2);
+        assertThat(localStats.get("longestPlayStreak").asInt()).isEqualTo(2);
+        assertThat(localStats.get("achievementsUnlocked").asInt()).isEqualTo(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM user_achievements WHERE user_id = ?", Integer.class, userId));
+        assertThat(localStats.get("achievementsUnlocked").asInt()).isPositive();
+        assertThat(jdbcTemplate.queryForObject("SELECT time_zone FROM user_accounts WHERE id = ?", String.class, userId))
+                .isEqualTo("America/New_York");
+
+        var localAchievements = getWithTimeZone("/api/achievements/me", token, "America/New_York");
+        assertThat(localAchievements.statusCode()).isEqualTo(200);
+        assertThat(localAchievements.body()).contains("\"key\":\"new-years-day\"");
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT qualifying_game_score_id FROM user_achievements
+                WHERE user_id = ? AND achievement_key = 'new-years-day'
+                """, UUID.class, userId)).isEqualTo(second);
+        assertThat(objectMapper.readTree(get("/api/stats/me", token).body()).get("activeDays").asInt()).isEqualTo(2);
+
+        var utcStats = objectMapper.readTree(getWithTimeZone("/api/stats/me", token, "UTC").body());
+        assertThat(utcStats.get("activeDays").asInt()).isEqualTo(1);
+
+        // Moving zones changes calendar statistics, but does not revoke an earned award.
+        assertThat(getWithTimeZone("/api/achievements/me", token, "Pacific/Honolulu").body())
+                .isEqualTo(localAchievements.body());
+        assertThat(objectMapper.readTree(get("/api/stats/me", token).body()).get("activeDays").asInt()).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject("SELECT completed_at FROM game_scores WHERE id = ?",
+                java.time.OffsetDateTime.class, first).toInstant()).isEqualTo(java.time.Instant.parse("2026-01-01T00:30:00Z"));
+    }
+
+    @Test
+    void submissionsAndAdminRebuildsUseThePlayersZoneAndKeepRetriesIdempotent() throws Exception {
+        String token = registerSummaryPlayer();
+        UUID userId = UUID.fromString(extractJsonString(get("/api/auth/me", token).body(), "id"));
+        UUID historical = UUID.fromString(extractJsonString(
+                submitSummaryScore(token, UUID.randomUUID(), 275, "classic", SCORECARD_275).body(), "id"));
+        jdbcTemplate.update("UPDATE game_scores SET completed_at = ? WHERE id = ?", "2026-01-02T04:00:00Z", historical);
+        jdbcTemplate.update("DELETE FROM user_achievements WHERE user_id = ?", userId);
+        UUID gameId = UUID.randomUUID();
+        String body = """
+                {"gameId":"%s","score":275,"theme":"classic","categoryScores":%s}
+                """.formatted(gameId, SCORECARD_275);
+        HttpRequest request = HttpRequest.newBuilder(uri("/api/scores"))
+                .header("Authorization", "Bearer " + token)
+                .header("Content-Type", "application/json")
+                .header("X-Time-Zone", "Pacific/Honolulu")
+                .POST(HttpRequest.BodyPublishers.ofString(body)).build();
+        var submitted = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+        assertThat(submitted.statusCode()).isEqualTo(201);
+        assertThat(submitted.body()).contains("\"unlockedAchievements\":[]");
+        assertThat(httpClient.send(request, HttpResponse.BodyHandlers.ofString()).body()).isEqualTo(submitted.body());
+        assertThat(get("/api/achievements/me", token).body()).contains("\"key\":\"new-years-day\"");
+        assertThat(jdbcTemplate.queryForObject("SELECT time_zone FROM user_accounts WHERE id = ?", String.class, userId))
+                .isEqualTo("Pacific/Honolulu");
+
+        String admin = extractToken(post("/api/auth/login", "{\"username\":\"admin\",\"password\":\"admin\"}", null).body());
+        var deletion = HttpRequest.newBuilder(uri("/api/admin/scores/" + extractJsonString(submitted.body(), "id")))
+                .header("Authorization", "Bearer " + admin)
+                .header("X-Time-Zone", "Asia/Tokyo").DELETE().build();
+        assertThat(httpClient.send(deletion, HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(204);
+        assertThat(get("/api/achievements/me", token).body()).contains("\"key\":\"new-years-day\"");
+        assertThat(jdbcTemplate.queryForObject("SELECT time_zone FROM user_accounts WHERE id = ?", String.class, userId))
+                .isEqualTo("Pacific/Honolulu");
+    }
+
+    @Test
+    void invalidTimeZonesReturnAnActionableErrorWithoutSavingScoresOrChangingPreferences() throws Exception {
+        String token = registerSummaryPlayer();
+        UUID userId = UUID.fromString(extractJsonString(get("/api/auth/me", token).body(), "id"));
+        for (String path : List.of("/api/stats/me", "/api/achievements/me")) {
+            var response = getWithTimeZone(path, token, "America/Invalid");
+            assertThat(response.statusCode()).isEqualTo(400);
+            assertThat(response.body()).contains("\"code\":\"INVALID_TIME_ZONE\"");
+        }
+        HttpRequest request = HttpRequest.newBuilder(uri("/api/scores"))
+                .header("Authorization", "Bearer " + token)
+                .header("X-Time-Zone", "America/Invalid")
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("""
+                        {"gameId":"%s","score":275,"theme":"classic","categoryScores":%s}
+                        """.formatted(UUID.randomUUID(), SCORECARD_275))).build();
+        var response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).isEqualTo(400);
+        assertThat(response.body()).contains("\"code\":\"INVALID_TIME_ZONE\"");
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM game_scores WHERE user_id = ?", Integer.class, userId)).isZero();
+        assertThat(jdbcTemplate.queryForObject("SELECT time_zone FROM user_accounts WHERE id = ?", String.class, userId)).isEqualTo("UTC");
+    }
+
+    @Test
+    void browserCorsPreflightsAllowTheTimeZoneHeader() throws Exception {
+        HttpRequest request = HttpRequest.newBuilder(uri("/api/stats/me"))
+                .header("Origin", "http://localhost:5173")
+                .header("Access-Control-Request-Method", "GET")
+                .header("Access-Control-Request-Headers", "authorization,x-time-zone")
+                .method("OPTIONS", HttpRequest.BodyPublishers.noBody()).build();
+        var response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.headers().firstValue("Access-Control-Allow-Headers").orElseThrow().toLowerCase())
+                .contains("authorization", "x-time-zone");
+    }
+
+    private HttpResponse<String> getWithTimeZone(String path, String token, String timeZone)
+            throws IOException, InterruptedException {
+        HttpRequest.Builder request = HttpRequest.newBuilder(uri(path)).header("X-Time-Zone", timeZone).GET();
+        authorize(request, token);
+        return httpClient.send(request.build(), HttpResponse.BodyHandlers.ofString());
     }
 }

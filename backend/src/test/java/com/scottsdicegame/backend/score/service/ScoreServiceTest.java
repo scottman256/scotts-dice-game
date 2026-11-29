@@ -18,6 +18,7 @@ import org.mockito.ArgumentCaptor;
 import java.util.Optional;
 import java.util.List;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -128,7 +129,7 @@ class ScoreServiceTest {
                 425,
                 "golden",
                 scorecard(Map.of("any", 25, "fiveKindBonus", 150, "firstRollFiveKind", 250))
-        ));
+        ), ZoneId.of("America/New_York"));
 
         assertThat(response.newHighScore()).isTrue();
         assertThat(response.score()).isEqualTo(425);
@@ -140,6 +141,7 @@ class ScoreServiceTest {
         assertThat(response.totalGames()).isEqualTo(1);
         assertThat(response.tiedRank()).isFalse();
         assertThat(response.unlockedAchievements()).containsExactly(achievement);
+        assertThat(user.getTimeZone()).isEqualTo(ZoneId.of("America/New_York"));
         var order = inOrder(userRepository, scoreRepository, achievementService);
         order.verify(userRepository).findByIdForUpdate(userId);
         order.verify(scoreRepository).findByUserIdAndGameId(userId, gameId);
@@ -164,7 +166,7 @@ class ScoreServiceTest {
                 350,
                 "classic",
                 scorecard(Map.of("any", 25, "fiveKind", 75, "firstRollFiveKind", 250))
-        ));
+        ), null);
 
         assertThat(response.score()).isEqualTo(350);
         assertThat(response.newHighScore()).isTrue();
@@ -180,7 +182,7 @@ class ScoreServiceTest {
     void rejectsSubmissionsForAnAccountThatNoLongerExists() {
         assertThatThrownBy(() -> scoreService.submit(UUID.randomUUID(), new ScoreSubmissionRequest(
                 UUID.randomUUID(), 0, "classic", scorecard(Map.of())
-        ))).isInstanceOf(ApiException.class).hasMessage("The signed-in account no longer exists.");
+        ), null)).isInstanceOf(ApiException.class).hasMessage("The signed-in account no longer exists.");
         verify(scoreRepository, never()).saveAndFlush(any());
         verify(achievementService, never()).reconcileForGame(any(), any());
     }

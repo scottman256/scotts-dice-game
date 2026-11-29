@@ -27,6 +27,27 @@ const COLLECTION = {
 }
 
 describe('AchievementsScreen', () => {
+  it('formats earned dates in the current local zone across midnight and device zone changes', async () => {
+    const DateTimeFormat = Intl.DateTimeFormat
+    let timeZone = 'America/New_York'
+    jest.spyOn(Intl, 'DateTimeFormat').mockImplementation((locale, options) => (
+      new DateTimeFormat('en-US', { ...options, timeZone })
+    ))
+    const loadAchievements = jest.fn().mockResolvedValue({
+      capacity: 1,
+      achievements: [{ ...COLLECTION.achievements[0], achievedAt: '2026-01-01T00:30:00Z' }],
+    })
+    const onBack = jest.fn()
+    const { rerender } = render(<AchievementsScreen loadAchievements={loadAchievements} onBack={onBack} />)
+
+    expect(await screen.findByText('Unlocked on', { exact: false })).toHaveTextContent('December 31, 2025')
+
+    timeZone = 'Pacific/Auckland'
+    rerender(<AchievementsScreen loadAchievements={loadAchievements} onBack={onBack} />)
+
+    expect(screen.getByText('Unlocked on', { exact: false })).toHaveTextContent('January 1, 2026')
+  })
+
   it('shows earned achievements in API order within a visible 36-slot collection', async () => {
     const loadAchievements = jest.fn(() => Promise.resolve(COLLECTION))
     const onBack = jest.fn()

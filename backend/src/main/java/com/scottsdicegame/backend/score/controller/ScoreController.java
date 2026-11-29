@@ -1,6 +1,7 @@
 package com.scottsdicegame.backend.score.controller;
 
 import com.scottsdicegame.backend.auth.service.AuthenticationService;
+import com.scottsdicegame.backend.api.validation.RequestTimeZone;
 import com.scottsdicegame.backend.score.dto.LeaderboardEntry;
 import com.scottsdicegame.backend.score.dto.CompletedGameResponse;
 import com.scottsdicegame.backend.score.dto.ScoreSubmissionRequest;
@@ -13,6 +14,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
@@ -34,9 +36,10 @@ public class ScoreController {
     @ResponseStatus(HttpStatus.CREATED)
     ScoreSubmissionResponse submit(
             Authentication authentication,
-            @Valid @RequestBody ScoreSubmissionRequest request
+            @Valid @RequestBody ScoreSubmissionRequest request,
+            @RequestHeader(value = RequestTimeZone.HEADER, required = false) String timeZone
     ) {
-        return scoreService.submit(userId(authentication), request);
+        return scoreService.submit(userId(authentication), request, RequestTimeZone.parse(timeZone));
     }
 
     @GetMapping("/me")
