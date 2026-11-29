@@ -25,6 +25,56 @@ function storageMock() {
 }
 
 describe('backend client', () => {
+  it.each(['America/New_York', 'Asia/Kathmandu', 'Pacific/Kiritimati'])(
+    'sends the browser time zone %s for score submissions, statistics, and achievements',
+    async (timeZone) => {
+      jest.spyOn(Intl, 'DateTimeFormat').mockReturnValue({ resolvedOptions: () => ({ timeZone }) })
+      const fetchImpl = jest.fn().mockResolvedValue(response(200, {}))
+      const storage = storageMock()
+      storage.setItem('scotts-dice-game.access-token', 'backend-token')
+      const client = createBackendClient({ fetchImpl, storage })
+
+      await client.saveScore('local-game', 500, { fiveKind: 75 }, 'classic')
+      await client.getGameStats()
+      await client.getAchievements()
+
+      expect(fetchImpl).toHaveBeenCalledTimes(3)
+      for (const [, options] of fetchImpl.mock.calls) {
+        expect(options.headers).toMatchObject({
+          'X-Time-Zone': timeZone,
+          Authorization: 'Bearer backend-token',
+        })
+      }
+    },
+  )
+
+  it('uses the current browser zone when the device time zone changes', async () => {
+    let timeZone = 'America/New_York'
+    jest.spyOn(Intl, 'DateTimeFormat').mockImplementation(() => ({ resolvedOptions: () => ({ timeZone }) }))
+    const fetchImpl = jest.fn().mockResolvedValue(response(200, {}))
+    const client = createBackendClient({ fetchImpl, storage: storageMock() })
+
+    await client.getGameStats()
+    timeZone = 'Pacific/Auckland'
+    await client.getAchievements()
+
+    expect(fetchImpl.mock.calls[0][1].headers['X-Time-Zone']).toBe('America/New_York')
+    expect(fetchImpl.mock.calls[1][1].headers['X-Time-Zone']).toBe('Pacific/Auckland')
+  })
+
+  it.each([
+    ['an undetected zone', () => ({ resolvedOptions: () => ({}) })],
+    ['an unavailable Intl implementation', () => { throw new Error('Intl unavailable') }],
+  ])('falls back to UTC with %s', async (_description, implementation) => {
+    jest.spyOn(Intl, 'DateTimeFormat').mockImplementation(implementation)
+    const fetchImpl = jest.fn().mockResolvedValue(response(200, {}))
+    const client = createBackendClient({ fetchImpl, storage: storageMock() })
+
+    await client.getGameStats()
+
+    expect(fetchImpl.mock.calls[0][1].headers['X-Time-Zone']).toBe('UTC')
+  })
+
   it('loads a completed game through the authenticated personal endpoint', async () => {
     const storage = storageMock()
     storage.setItem('scotts-dice-game.access-token', 'backend-token')
