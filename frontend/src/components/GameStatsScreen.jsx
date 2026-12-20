@@ -55,13 +55,13 @@ export default function GameStatsScreen({ loadStats, onBack }) {
     {
       label: 'Active Days',
       value: formatInteger(stats.activeDays),
-      help: 'Distinct days with a completed game',
+      help: 'Distinct local calendar days with a completed game',
       icon: '◫',
     },
     {
       label: 'Longest Streak',
       value: formatStreak(stats.longestPlayStreak),
-      help: 'Consecutive active days',
+      help: 'Consecutive local calendar days',
       icon: '↗',
     },
     {

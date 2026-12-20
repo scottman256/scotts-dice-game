@@ -1,0 +1,1 @@
+ALTER TABLE user_accounts ADD COLUMN time_zone VARCHAR(100) DEFAULT 'UTC' NOT NULL;

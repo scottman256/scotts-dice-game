@@ -6,9 +6,14 @@ import com.scottsdicegame.backend.achievement.model.AchievementUnlock;
 import com.scottsdicegame.backend.score.entity.GameScore;
 import com.scottsdicegame.backend.user.entity.UserAccount;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
@@ -29,7 +34,7 @@ class AchievementEvaluatorTest {
             legacyHistory.add(game(701, Map.of(), null));
         }
 
-        Set<String> keys = keys(AchievementEvaluator.evaluate(legacyHistory, Set.of()));
+        Set<String> keys = keys(AchievementEvaluator.evaluate(legacyHistory, Set.of(), ZoneOffset.UTC));
 
         assertThat(keys).contains(
                 "first-game",
@@ -81,7 +86,7 @@ class AchievementEvaluatorTest {
             ));
         }
 
-        List<AchievementUnlock> unlocks = AchievementEvaluator.evaluate(history, Set.of("first-game"));
+        List<AchievementUnlock> unlocks = AchievementEvaluator.evaluate(history, Set.of("first-game"), ZoneOffset.UTC);
         Set<String> keys = keys(unlocks);
 
         assertThat(AchievementCatalog.DEFINITIONS).hasSize(36);
@@ -101,7 +106,7 @@ class AchievementEvaluatorTest {
             history.add(game(500, Map.of(), "classic"));
         }
 
-        List<AchievementUnlock> unlocks = AchievementEvaluator.evaluate(history, Set.of());
+        List<AchievementUnlock> unlocks = AchievementEvaluator.evaluate(history, Set.of(), ZoneOffset.UTC);
 
         assertThat(unlocks)
                 .filteredOn(unlock -> unlock.definition().key().equals("points-5000"))
@@ -128,13 +133,13 @@ class AchievementEvaluatorTest {
                 game(300, Map.of("firstRollFiveKind", 250), "classic")
         );
 
-        assertThat(keys(AchievementEvaluator.evaluate(splitAcrossGames, Set.of())))
+        assertThat(keys(AchievementEvaluator.evaluate(splitAcrossGames, Set.of(), ZoneOffset.UTC)))
                 .doesNotContain("triple-crown");
 
         List<GameScore> historyWithTripleCrown = new ArrayList<>(splitAcrossGames);
         historyWithTripleCrown.add(game(675, detailedScores(), "classic"));
 
-        assertThat(keys(AchievementEvaluator.evaluate(historyWithTripleCrown, Set.of())))
+        assertThat(keys(AchievementEvaluator.evaluate(historyWithTripleCrown, Set.of(), ZoneOffset.UTC)))
                 .contains("triple-crown");
     }
 
@@ -146,7 +151,8 @@ class AchievementEvaluatorTest {
 
         List<AchievementUnlock> beforeChristmas = AchievementEvaluator.evaluate(
                 List.of(halloween, worldTraveler),
-                Set.of()
+                Set.of(),
+                ZoneOffset.UTC
         );
         assertThat(keys(beforeChristmas))
                 .contains("world-traveler-game")
@@ -154,7 +160,8 @@ class AchievementEvaluatorTest {
 
         List<AchievementUnlock> completeHistory = AchievementEvaluator.evaluate(
                 List.of(halloween, worldTraveler, christmas),
-                Set.of()
+                Set.of(),
+                ZoneOffset.UTC
         );
         assertThat(keys(completeHistory)).contains("world-traveler-game", "holiday-wonder");
         assertThat(completeHistory.stream()
@@ -169,14 +176,14 @@ class AchievementEvaluatorTest {
         GameScore jungle = game(275, Map.of(), "jungle-adventure");
         GameScore deepSea = game(275, Map.of(), "deep-sea");
 
-        assertThat(keys(AchievementEvaluator.evaluate(List.of(jungle), Set.of())))
+        assertThat(keys(AchievementEvaluator.evaluate(List.of(jungle), Set.of(), ZoneOffset.UTC)))
                 .doesNotContain("deep-sea-game");
-        assertThat(keys(AchievementEvaluator.evaluate(List.of(jungle, deepSea), Set.of())))
+        assertThat(keys(AchievementEvaluator.evaluate(List.of(jungle, deepSea), Set.of(), ZoneOffset.UTC)))
                 .contains("deep-sea-game");
     }
 
     @Test
-    void completionDayMilestonesUnlockOnTheirDistinctUtcDayThresholds() {
+    void completionDayMilestonesUnlockOnTheirDistinctDayThresholds() {
         Instant firstDay = Instant.parse("2026-02-01T12:00:00Z");
         List<GameScore> history = new ArrayList<>();
         for (int index = 0; index < 365; index++) {
@@ -191,10 +198,10 @@ class AchievementEvaluatorTest {
         List<GameScore> nineDistinctDays = new ArrayList<>(history.subList(0, 9));
         nineDistinctDays.add(game(275, Map.of(), "classic", firstDay.plus(2, ChronoUnit.HOURS)));
 
-        assertThat(keys(AchievementEvaluator.evaluate(nineDistinctDays, Set.of())))
+        assertThat(keys(AchievementEvaluator.evaluate(nineDistinctDays, Set.of(), ZoneOffset.UTC)))
                 .doesNotContain("roll-call", "days-25", "days-50", "days-100", "days-250", "days-365");
 
-        List<AchievementUnlock> unlocks = AchievementEvaluator.evaluate(history, Set.of());
+        List<AchievementUnlock> unlocks = AchievementEvaluator.evaluate(history, Set.of(), ZoneOffset.UTC);
         assertQualifyingGame(unlocks, "roll-call", history.get(9));
         assertQualifyingGame(unlocks, "days-25", history.get(24));
         assertQualifyingGame(unlocks, "days-50", history.get(49));
@@ -213,12 +220,13 @@ class AchievementEvaluatorTest {
 
         assertThat(keys(AchievementEvaluator.evaluate(
                 List.of(game(275, Map.of(), "classic")),
-                persistedKeys
+                persistedKeys,
+                ZoneOffset.UTC
         ))).doesNotContain("grand-master");
     }
 
     @Test
-    void newYearNewRollUnlocksOnlyOnJanuaryFirstInUtc() {
+    void newYearNewRollUnlocksOnlyOnJanuaryFirst() {
         GameScore beforeNewYear = game(
                 275,
                 Map.of(),
@@ -238,14 +246,92 @@ class AchievementEvaluatorTest {
                 Instant.parse("2026-01-02T00:00:00Z")
         );
 
-        assertThat(keys(AchievementEvaluator.evaluate(List.of(beforeNewYear, afterNewYear), Set.of())))
+        assertThat(keys(AchievementEvaluator.evaluate(List.of(beforeNewYear, afterNewYear), Set.of(), ZoneOffset.UTC)))
                 .doesNotContain("new-years-day");
 
         List<AchievementUnlock> unlocks = AchievementEvaluator.evaluate(
                 List.of(beforeNewYear, newYearsDay, afterNewYear),
-                Set.of()
+                Set.of(),
+                ZoneOffset.UTC
         );
         assertQualifyingGame(unlocks, "new-years-day", newYearsDay);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "America/New_York",
+            "Pacific/Pago_Pago",
+            "Pacific/Kiritimati",
+            "Asia/Kathmandu"
+    })
+    void newYearNewRollUsesThePlayersLocalJanuaryFirst(String zoneName) {
+        ZoneId timeZone = ZoneId.of(zoneName);
+        Instant newYear = LocalDate.of(2026, 1, 1).atStartOfDay(timeZone).toInstant();
+        Instant januarySecond = LocalDate.of(2026, 1, 2).atStartOfDay(timeZone).toInstant();
+        GameScore beforeNewYear = game(275, Map.of(), "classic", newYear.minusNanos(1));
+        GameScore newYearsDay = game(275, Map.of(), "classic", newYear);
+        GameScore afterNewYear = game(275, Map.of(), "classic", januarySecond);
+
+        assertThat(keys(AchievementEvaluator.evaluate(
+                List.of(beforeNewYear, afterNewYear), Set.of(), timeZone
+        ))).doesNotContain("new-years-day");
+
+        assertQualifyingGame(AchievementEvaluator.evaluate(
+                List.of(beforeNewYear, newYearsDay, afterNewYear), Set.of(), timeZone
+        ), "new-years-day", newYearsDay);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "America/New_York",
+            "Pacific/Kiritimati",
+            "Asia/Kathmandu"
+    })
+    void completionDaysAdvanceAtLocalMidnightEvenWithinTheSameUtcDay(String zoneName) {
+        ZoneId timeZone = ZoneId.of(zoneName);
+        List<GameScore> history = firstEightDays(timeZone);
+        Instant localMidnight = LocalDate.of(2026, 2, 10).atStartOfDay(timeZone).toInstant();
+        GameScore ninthDay = game(275, Map.of(), "classic", localMidnight.minusNanos(1));
+        GameScore tenthDay = game(275, Map.of(), "classic", localMidnight);
+        history.add(ninthDay);
+
+        assertThat(keys(AchievementEvaluator.evaluate(history, Set.of(), timeZone)))
+                .doesNotContain("roll-call");
+
+        history.add(tenthDay);
+        assertQualifyingGame(AchievementEvaluator.evaluate(history, Set.of(), timeZone), "roll-call", tenthDay);
+        assertThat(keys(AchievementEvaluator.evaluate(history, Set.of(), ZoneOffset.UTC)))
+                .doesNotContain("roll-call");
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "America/New_York, 2026-03-08",
+            "America/New_York, 2026-11-01",
+            "Pacific/Kiritimati, 2026-02-10",
+            "Asia/Kathmandu, 2026-02-10"
+    })
+    void oneLocalDayCountsOnceAcrossUtcMidnightAndDaylightSavingChanges(String zoneName, String date) {
+        ZoneId timeZone = ZoneId.of(zoneName);
+        LocalDate localDay = LocalDate.parse(date);
+        List<GameScore> history = firstEightDays(timeZone);
+        history.add(game(275, Map.of(), "classic", localDay.atStartOfDay(timeZone).toInstant()));
+        history.add(game(275, Map.of(), "classic", localDay.plusDays(1).atStartOfDay(timeZone)
+                .toInstant().minusNanos(1)));
+
+        assertThat(keys(AchievementEvaluator.evaluate(history, Set.of(), timeZone)))
+                .doesNotContain("roll-call");
+        assertThat(keys(AchievementEvaluator.evaluate(history, Set.of(), ZoneOffset.UTC)))
+                .contains("roll-call");
+    }
+
+    private List<GameScore> firstEightDays(ZoneId timeZone) {
+        List<GameScore> history = new ArrayList<>();
+        for (int day = 1; day <= 8; day++) {
+            history.add(game(275, Map.of(), "classic", LocalDate.of(2026, 2, day)
+                    .atTime(12, 0).atZone(timeZone).toInstant()));
+        }
+        return history;
     }
 
     private GameScore game(int score, Map<String, Integer> categoryScores, String theme) {

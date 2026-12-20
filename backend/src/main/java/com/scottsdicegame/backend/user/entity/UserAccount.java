@@ -15,6 +15,7 @@ import org.hibernate.annotations.CreationTimestamp;
 import org.hibernate.annotations.UpdateTimestamp;
 
 import java.time.Instant;
+import java.time.ZoneId;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -57,6 +58,9 @@ public class UserAccount {
 
     @Column(name = "external_subject", length = 128)
     private String externalSubject;
+
+    @Column(name = "time_zone", nullable = false, length = 100)
+    private String timeZone = "UTC";
 
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
@@ -207,6 +211,14 @@ public class UserAccount {
 
     public String getExternalSubject() {
         return externalSubject;
+    }
+
+    public ZoneId getTimeZone() {
+        return ZoneId.of(timeZone);
+    }
+
+    public void changeTimeZone(ZoneId timeZone) {
+        this.timeZone = Objects.requireNonNull(timeZone).getId();
     }
 
     public Instant getCreatedAt() {

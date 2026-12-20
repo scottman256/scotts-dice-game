@@ -1,6 +1,7 @@
 package com.scottsdicegame.backend.stats.service;
 
 import com.scottsdicegame.backend.achievement.repository.UserAchievementRepository;
+import com.scottsdicegame.backend.achievement.service.AchievementService;
 import com.scottsdicegame.backend.auth.service.AuthenticationService;
 import com.scottsdicegame.backend.score.entity.GameScore;
 import com.scottsdicegame.backend.score.model.ScoreCategories;
@@ -9,9 +10,15 @@ import com.scottsdicegame.backend.stats.dto.GameStatsResponse;
 import com.scottsdicegame.backend.user.entity.UserAccount;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -19,6 +26,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -27,6 +35,7 @@ class GameStatsServiceTest {
     private GameScoreRepository scoreRepository;
     private AuthenticationService authenticationService;
     private UserAchievementRepository achievementRepository;
+    private AchievementService achievementService;
     private GameStatsService gameStatsService;
     private UUID userId;
 
@@ -35,12 +44,34 @@ class GameStatsServiceTest {
         scoreRepository = mock(GameScoreRepository.class);
         authenticationService = mock(AuthenticationService.class);
         achievementRepository = mock(UserAchievementRepository.class);
+        achievementService = mock(AchievementService.class);
         gameStatsService = new GameStatsService(
                 scoreRepository,
                 authenticationService,
-                achievementRepository
+                achievementRepository,
+                achievementService
         );
         userId = UUID.randomUUID();
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"America/New_York", "UTC"})
+    void reconcilesCalendarAwardsAndZoneBeforeLoadingAccountStateAndAchievementCount(String zoneName) {
+        ZoneId requestedZone = zoneName == null ? null : ZoneId.of(zoneName);
+        UserAccount user = UserAccount.manual("player", "player", "player@example.com", "encoded-password");
+        user.changeTimeZone(ZoneId.of("Asia/Kathmandu"));
+        when(authenticationService.requireUser(userId)).thenReturn(user);
+        when(achievementRepository.countByUserId(userId)).thenReturn(7L);
+        when(scoreRepository.findStatTrackedByUserId(userId)).thenReturn(List.of());
+
+        GameStatsResponse response = gameStatsService.getForUser(userId, requestedZone);
+
+        assertThat(response.achievementsUnlocked()).isEqualTo(7);
+        var calls = inOrder(achievementService, authenticationService, achievementRepository);
+        calls.verify(achievementService).reconcileForUser(userId, requestedZone);
+        calls.verify(authenticationService).requireUser(userId);
+        calls.verify(achievementRepository).countByUserId(userId);
     }
 
     @Test
@@ -52,7 +83,7 @@ class GameStatsServiceTest {
                 game(user, 900, Map.of("firstRollFiveKind", 250), "golden", "2026-08-03T12:00:00Z")
         ));
 
-        GameStatsResponse response = gameStatsService.getForUser(userId);
+        GameStatsResponse response = gameStatsService.getForUser(userId, ZoneOffset.UTC);
 
         assertThat(response.gamesPlayed()).isOne();
         assertThat(response.totalPoints()).isZero();
@@ -78,14 +109,14 @@ class GameStatsServiceTest {
                 new GameScore(UUID.randomUUID(), user, 75, false, Map.of("fiveKind", 75))
         ));
 
-        assertThat(gameStatsService.getForUser(userId)).isEqualTo(GameStatsResponse.empty());
+        assertThat(gameStatsService.getForUser(userId, ZoneOffset.UTC)).isEqualTo(GameStatsResponse.empty());
     }
 
     @Test
     void returnsAnEmptyRecordWhenNoNewDetailedGamesHaveBeenCompleted() {
         when(scoreRepository.findStatTrackedByUserId(userId)).thenReturn(List.of());
 
-        GameStatsResponse response = gameStatsService.getForUser(userId);
+        GameStatsResponse response = gameStatsService.getForUser(userId, ZoneOffset.UTC);
 
         assertThat(response).isEqualTo(GameStatsResponse.empty());
         verify(authenticationService).requireUser(userId);
@@ -123,7 +154,7 @@ class GameStatsServiceTest {
                 new GameScore(UUID.randomUUID(), user, 275, false, secondScores)
         ));
 
-        GameStatsResponse response = gameStatsService.getForUser(userId);
+        GameStatsResponse response = gameStatsService.getForUser(userId, ZoneOffset.UTC);
 
         assertThat(response.gamesPlayed()).isEqualTo(2);
         assertThat(response.highScore()).isEqualTo(660);
@@ -150,7 +181,7 @@ class GameStatsServiceTest {
                 game(user, 601, scores, "golden", "2026-08-04T12:00:00Z")
         ));
 
-        GameStatsResponse response = gameStatsService.getForUser(userId);
+        GameStatsResponse response = gameStatsService.getForUser(userId, ZoneOffset.UTC);
 
         assertThat(response.activeDays()).isEqualTo(3);
         assertThat(response.longestPlayStreak()).isEqualTo(2);
@@ -166,9 +197,111 @@ class GameStatsServiceTest {
         when(achievementRepository.countByUserId(userId)).thenReturn(3L);
         when(scoreRepository.findStatTrackedByUserId(userId)).thenReturn(List.of());
 
-        GameStatsResponse response = gameStatsService.getForUser(userId);
+        GameStatsResponse response = gameStatsService.getForUser(userId, ZoneOffset.UTC);
 
         assertThat(response).isEqualTo(GameStatsResponse.empty(3));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "America/New_York, 2026-08-01T23:59:59Z, 2026-08-02T00:00:00Z, 1",
+            "America/New_York, 2026-08-02T03:59:59Z, 2026-08-02T04:00:00Z, 2",
+            "Asia/Tokyo, 2026-08-01T23:59:59Z, 2026-08-02T00:00:00Z, 1",
+            "Asia/Kathmandu, 2026-08-01T18:14:59Z, 2026-08-01T18:15:00Z, 2",
+            "Pacific/Kiritimati, 2026-08-01T09:59:59Z, 2026-08-01T10:00:00Z, 2"
+    })
+    void countsActiveDaysAndStreaksAcrossLocalMidnight(
+            String timeZone,
+            String firstCompletion,
+            String secondCompletion,
+            long expectedDays
+    ) {
+        UserAccount user = UserAccount.manual("player", "player", "player@example.com", "encoded-password");
+        Map<String, Integer> scores = scorecard(Map.of());
+        when(scoreRepository.findStatTrackedByUserId(userId)).thenReturn(List.of(
+                game(user, 0, scores, "classic", firstCompletion),
+                game(user, 0, scores, "classic", secondCompletion)
+        ));
+
+        GameStatsResponse response = gameStatsService.getForUser(userId, ZoneId.of(timeZone));
+
+        assertThat(response.gamesPlayed()).isEqualTo(2);
+        assertThat(response.activeDays()).isEqualTo(expectedDays);
+        assertThat(response.longestPlayStreak()).isEqualTo(expectedDays);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "2026-03-07T05:00:00Z, 2026-03-08T05:00:00Z, 2026-03-09T04:00:00Z",
+            "2026-10-31T04:00:00Z, 2026-11-01T04:00:00Z, 2026-11-02T05:00:00Z"
+    })
+    void countsConsecutiveCalendarDaysAcrossBothDaylightSavingTransitions(
+            String firstCompletion,
+            String secondCompletion,
+            String thirdCompletion
+    ) {
+        UserAccount user = UserAccount.manual("player", "player", "player@example.com", "encoded-password");
+        Map<String, Integer> scores = scorecard(Map.of());
+        when(scoreRepository.findStatTrackedByUserId(userId)).thenReturn(List.of(
+                game(user, 0, scores, "classic", thirdCompletion),
+                game(user, 0, scores, "classic", firstCompletion),
+                game(user, 0, scores, "classic", secondCompletion)
+        ));
+
+        GameStatsResponse response = gameStatsService.getForUser(userId, ZoneId.of("America/New_York"));
+
+        assertThat(response.activeDays()).isEqualTo(3);
+        assertThat(response.longestPlayStreak()).isEqualTo(3);
+    }
+
+    @Test
+    void countsTheRepeatedDaylightSavingHourOnlyOnce() {
+        UserAccount user = UserAccount.manual("player", "player", "player@example.com", "encoded-password");
+        Map<String, Integer> scores = scorecard(Map.of());
+        when(scoreRepository.findStatTrackedByUserId(userId)).thenReturn(List.of(
+                game(user, 0, scores, "classic", "2026-11-01T05:30:00Z"),
+                game(user, 0, scores, "classic", "2026-11-01T06:30:00Z")
+        ));
+
+        GameStatsResponse response = gameStatsService.getForUser(userId, ZoneId.of("America/New_York"));
+
+        assertThat(response.gamesPlayed()).isEqualTo(2);
+        assertThat(response.activeDays()).isOne();
+        assertThat(response.longestPlayStreak()).isOne();
+    }
+
+    @Test
+    void usesTheSavedAccountTimeZoneWhenTheRequestOmitsIt() {
+        UserAccount user = UserAccount.manual("player", "player", "player@example.com", "encoded-password");
+        user.changeTimeZone(ZoneId.of("America/New_York"));
+        when(authenticationService.requireUser(userId)).thenReturn(user);
+        Map<String, Integer> scores = scorecard(Map.of());
+        when(scoreRepository.findStatTrackedByUserId(userId)).thenReturn(List.of(
+                game(user, 0, scores, "classic", "2026-08-01T23:59:59Z"),
+                game(user, 0, scores, "classic", "2026-08-02T00:00:00Z")
+        ));
+
+        GameStatsResponse response = gameStatsService.getForUser(userId, null);
+
+        assertThat(response.activeDays()).isOne();
+        assertThat(response.longestPlayStreak()).isOne();
+    }
+
+    @Test
+    void usesTheRequestedZoneInsteadOfTheSavedAccountZone() {
+        UserAccount user = UserAccount.manual("player", "player", "player@example.com", "encoded-password");
+        user.changeTimeZone(ZoneId.of("America/New_York"));
+        when(authenticationService.requireUser(userId)).thenReturn(user);
+        Map<String, Integer> scores = scorecard(Map.of());
+        when(scoreRepository.findStatTrackedByUserId(userId)).thenReturn(List.of(
+                game(user, 0, scores, "classic", "2026-08-01T23:59:59Z"),
+                game(user, 0, scores, "classic", "2026-08-02T00:00:00Z")
+        ));
+
+        GameStatsResponse response = gameStatsService.getForUser(userId, ZoneOffset.UTC);
+
+        assertThat(response.activeDays()).isEqualTo(2);
+        assertThat(response.longestPlayStreak()).isEqualTo(2);
     }
 
     private static GameScore game(

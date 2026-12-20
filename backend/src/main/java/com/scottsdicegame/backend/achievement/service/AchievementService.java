@@ -9,6 +9,7 @@ import com.scottsdicegame.backend.achievement.model.AchievementDefinition;
 import com.scottsdicegame.backend.achievement.repository.UserAchievementRepository;
 import com.scottsdicegame.backend.api.exception.ApiException;
 import com.scottsdicegame.backend.score.entity.GameScore;
+import com.scottsdicegame.backend.score.model.ScoreCategories;
 import com.scottsdicegame.backend.score.repository.GameScoreRepository;
 import com.scottsdicegame.backend.user.entity.UserAccount;
 import com.scottsdicegame.backend.user.repository.UserAccountRepository;
@@ -17,6 +18,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -46,8 +48,10 @@ public class AchievementService {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public AchievementCollectionResponse reconcileForUser(UUID userId) {
-        List<AchievementResponse> responses = responses(reconcile(lockUser(userId)));
+    public AchievementCollectionResponse reconcileForUser(UUID userId, ZoneId requestedTimeZone) {
+        UserAccount user = lockUser(userId);
+        if (requestedTimeZone != null) user.changeTimeZone(requestedTimeZone);
+        List<AchievementResponse> responses = responses(reconcile(user));
         return new AchievementCollectionResponse(
                 AchievementCatalog.DISPLAY_CAPACITY,
                 responses,
@@ -77,8 +81,8 @@ public class AchievementService {
         Set<String> earnedKeys = new HashSet<>();
         earned.forEach(achievement -> earnedKeys.add(achievement.getAchievementKey()));
 
-        List<GameScore> history = scoreRepository.findByUserIdOrderByCompletedAtAscIdAsc(userId);
-        List<UserAchievement> newlyEarned = AchievementEvaluator.evaluate(history, earnedKeys).stream()
+        List<GameScore> history = completedHistory(userId);
+        List<UserAchievement> newlyEarned = AchievementEvaluator.evaluate(history, earnedKeys, user.getTimeZone()).stream()
                 .map(unlock -> new UserAchievement(user, unlock))
                 .toList();
         if (!newlyEarned.isEmpty()) {
@@ -109,8 +113,8 @@ public class AchievementService {
         achievementRepository.deleteByUserId(userId);
         achievementRepository.flush();
 
-        List<GameScore> history = scoreRepository.findByUserIdOrderByCompletedAtAscIdAsc(userId);
-        List<UserAchievement> rebuilt = AchievementEvaluator.evaluate(history, Set.of()).stream()
+        List<GameScore> history = completedHistory(userId);
+        List<UserAchievement> rebuilt = AchievementEvaluator.evaluate(history, Set.of(), user.getTimeZone()).stream()
                 .map(unlock -> new UserAchievement(user, unlock))
                 .toList();
         if (!rebuilt.isEmpty()) {
@@ -122,6 +126,14 @@ public class AchievementService {
         return AchievementCatalog.find(achievement.getAchievementKey())
                 .map(AchievementDefinition::catalogOrder)
                 .orElse(Integer.MAX_VALUE);
+    }
+
+    private List<GameScore> completedHistory(UUID userId) {
+        return scoreRepository.findByUserIdOrderByCompletedAtAscIdAsc(userId).stream()
+                // Score-only legacy entries remain eligible; partial scorecards cannot prove a finished game.
+                .filter(game -> game.getCategoryScores().isEmpty()
+                        || ScoreCategories.isCompleteScorecard(game.getCategoryScores()))
+                .toList();
     }
 
     private static AchievementResponse toResponse(UserAchievement achievement) {

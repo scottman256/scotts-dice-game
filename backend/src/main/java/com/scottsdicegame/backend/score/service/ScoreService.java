@@ -18,6 +18,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.http.HttpStatus;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -46,7 +47,7 @@ public class ScoreService {
     }
 
     @Transactional
-    public ScoreSubmissionResponse submit(UUID userId, ScoreSubmissionRequest request) {
+    public ScoreSubmissionResponse submit(UUID userId, ScoreSubmissionRequest request, ZoneId requestedTimeZone) {
         validateCompletedScorecard(request);
         // Serialize submissions for this player, including retries of the same game.
         UserAccount user = userRepository.findByIdForUpdate(userId)
@@ -55,6 +56,7 @@ public class ScoreService {
                         "ACCOUNT_NOT_FOUND",
                         "The signed-in account no longer exists."
                 ));
+        if (requestedTimeZone != null) user.changeTimeZone(requestedTimeZone);
         GameScore saved = scoreRepository.findByUserIdAndGameId(userId, request.gameId())
                 .orElseGet(() -> saveNewScore(userId, user, request));
         var unlockedAchievements = achievementService.reconcileForGame(userId, saved.getId());

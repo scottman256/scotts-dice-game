@@ -53,6 +53,8 @@ describe('GameStatsScreen', () => {
     expect(screen.getByText('7.5')).toBeVisible()
     const streakCard = screen.getByText('Longest Streak').closest('article')
     expect(within(streakCard).getByText('1 day')).toBeVisible()
+    expect(within(streakCard).getByText('Consecutive local calendar days')).toBeVisible()
+    expect(screen.getByText('Distinct local calendar days with a completed game')).toBeVisible()
 
     await user.click(screen.getByRole('button', { name: 'Back to game' }))
     expect(onBack).toHaveBeenCalledTimes(1)

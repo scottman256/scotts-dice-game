@@ -3,17 +3,16 @@ import { getAchievementBadge } from '../assets/achievementBadges'
 
 const DEFAULT_CAPACITY = 36
 const DEFAULT_UNLOCK_HINT = 'Keep playing to discover this achievement.'
-const ACHIEVEMENT_DATE_FORMATTER = new Intl.DateTimeFormat(undefined, {
-  day: 'numeric',
-  month: 'long',
-  year: 'numeric',
-})
 
 function formatAchievementDate(achievedAt) {
   if (!achievedAt) return null
 
   const date = new Date(achievedAt)
-  return Number.isNaN(date.getTime()) ? null : ACHIEVEMENT_DATE_FORMATTER.format(date)
+  return Number.isNaN(date.getTime()) ? null : new Intl.DateTimeFormat(undefined, {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  }).format(date)
 }
 
 export default function AchievementsScreen({ loadAchievements, onBack }) {

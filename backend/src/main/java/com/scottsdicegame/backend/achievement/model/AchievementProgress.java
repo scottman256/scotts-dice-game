@@ -3,13 +3,15 @@ package com.scottsdicegame.backend.achievement.model;
 import com.scottsdicegame.backend.score.entity.GameScore;
 
 import java.time.LocalDate;
-import java.time.ZoneOffset;
+import java.time.ZoneId;
 import java.util.HashSet;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 public final class AchievementProgress {
 
+    private final ZoneId timeZone;
     private long gamesPlayed;
     private long totalPoints;
     private long scoresAtLeast500;
@@ -19,13 +21,21 @@ public final class AchievementProgress {
     private final Set<String> completedThemes = new HashSet<>();
     private final Set<LocalDate> completedDays = new HashSet<>();
 
+    public AchievementProgress(ZoneId timeZone) {
+        this.timeZone = Objects.requireNonNull(timeZone);
+    }
+
+    public ZoneId timeZone() {
+        return timeZone;
+    }
+
     public void record(GameScore game) {
         gamesPlayed++;
         totalPoints += game.getScore();
         if (game.getScore() >= 500) scoresAtLeast500++;
         if (game.getTheme() != null) completedThemes.add(game.getTheme());
         if (game.getCompletedAt() != null) {
-            completedDays.add(LocalDate.ofInstant(game.getCompletedAt(), ZoneOffset.UTC));
+            completedDays.add(LocalDate.ofInstant(game.getCompletedAt(), timeZone));
         }
 
         Map<String, Integer> scores = game.getCategoryScores();

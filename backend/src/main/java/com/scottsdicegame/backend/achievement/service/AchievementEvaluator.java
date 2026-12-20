@@ -6,6 +6,7 @@ import com.scottsdicegame.backend.achievement.model.AchievementProgress;
 import com.scottsdicegame.backend.achievement.model.AchievementUnlock;
 import com.scottsdicegame.backend.score.entity.GameScore;
 
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -14,12 +15,12 @@ import java.util.Set;
 
 final class AchievementEvaluator {
 
-    static List<AchievementUnlock> evaluate(List<GameScore> games, Set<String> alreadyEarned) {
+    static List<AchievementUnlock> evaluate(List<GameScore> games, Set<String> alreadyEarned, ZoneId timeZone) {
         Set<String> persistedOrNewlyEarned = new HashSet<>(alreadyEarned);
         Set<String> earnedInHistory = new HashSet<>();
         Set<String> earnedInHistoryView = Collections.unmodifiableSet(earnedInHistory);
         List<AchievementUnlock> unlocks = new ArrayList<>();
-        AchievementProgress progress = new AchievementProgress();
+        AchievementProgress progress = new AchievementProgress(timeZone);
 
         for (GameScore game : games) {
             progress.record(game);

@@ -1,18 +1,20 @@
 package com.scottsdicegame.backend.stats.service;
 
 import com.scottsdicegame.backend.achievement.repository.UserAchievementRepository;
+import com.scottsdicegame.backend.achievement.service.AchievementService;
 import com.scottsdicegame.backend.auth.service.AuthenticationService;
 import com.scottsdicegame.backend.game.catalog.GameCatalog;
 import com.scottsdicegame.backend.score.entity.GameScore;
 import com.scottsdicegame.backend.score.model.ScoreCategories;
 import com.scottsdicegame.backend.score.repository.GameScoreRepository;
 import com.scottsdicegame.backend.stats.dto.GameStatsResponse;
+import com.scottsdicegame.backend.user.entity.UserAccount;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
+import java.time.ZoneId;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -27,20 +29,26 @@ public class GameStatsService {
     private final GameScoreRepository scoreRepository;
     private final AuthenticationService authenticationService;
     private final UserAchievementRepository achievementRepository;
+    private final AchievementService achievementService;
 
     public GameStatsService(
             GameScoreRepository scoreRepository,
             AuthenticationService authenticationService,
-            UserAchievementRepository achievementRepository
+            UserAchievementRepository achievementRepository,
+            AchievementService achievementService
     ) {
         this.scoreRepository = scoreRepository;
         this.authenticationService = authenticationService;
         this.achievementRepository = achievementRepository;
+        this.achievementService = achievementService;
     }
 
     @Transactional(readOnly = true)
-    public GameStatsResponse getForUser(UUID userId) {
-        authenticationService.requireUser(userId);
+    public GameStatsResponse getForUser(UUID userId, ZoneId requestedZone) {
+        // Commit calendar awards and the current zone before loading this transaction's account state.
+        achievementService.reconcileForUser(userId, requestedZone);
+        UserAccount user = authenticationService.requireUser(userId);
+        ZoneId timeZone = requestedZone != null ? requestedZone : user.getTimeZone();
         long achievementsUnlocked = achievementRepository.countByUserId(userId);
         List<GameScore> games = scoreRepository.findStatTrackedByUserId(userId).stream()
                 .filter(game -> ScoreCategories.isCompleteScorecard(game.getCategoryScores()))
@@ -75,7 +83,7 @@ public class GameStatsService {
 
             Instant completedAt = game.getCompletedAt();
             if (completedAt != null) {
-                activeDays.add(LocalDate.ofInstant(completedAt, ZoneOffset.UTC));
+                activeDays.add(LocalDate.ofInstant(completedAt, timeZone));
             }
             if (game.getTheme() != null) {
                 themeUsage.compute(

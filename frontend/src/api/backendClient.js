@@ -23,6 +23,14 @@ function normalizeBaseUrl(baseUrl) {
   return (baseUrl || 'http://localhost:8080').replace(/\/$/, '')
 }
 
+function browserTimeZone() {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+  } catch {
+    return 'UTC'
+  }
+}
+
 async function parseResponse(response) {
   const contentType = response.headers?.get?.('content-type') || ''
   if (!contentType.includes('json')) return null
@@ -62,6 +70,7 @@ export function createBackendClient({
         signal,
         headers: {
           Accept: 'application/json',
+          'X-Time-Zone': browserTimeZone(),
           ...(body ? { 'Content-Type': 'application/json' } : {}),
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
